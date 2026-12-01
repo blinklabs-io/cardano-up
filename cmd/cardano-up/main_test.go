@@ -42,8 +42,12 @@ func TestApplyRegistryEnv(t *testing.T) {
 				"REGISTRY_URL":  "https://fallback",
 			},
 			want: []pkgmgr.Repository{
-				{Dir: "/one"}, {Dir: "/two"}, {Dir: "/fallback-dir"},
-				{URL: "https://one"}, {URL: "https://two"}, {URL: "https://fallback"},
+				{Dir: "/one"},
+				{Dir: "/two"},
+				{Dir: "/fallback-dir"},
+				{URL: "https://one"},
+				{URL: "https://two"},
+				{URL: "https://fallback"},
 			},
 		},
 		{
