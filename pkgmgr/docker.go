@@ -15,23 +15,23 @@
 package pkgmgr
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/image"
-	"github.com/docker/docker/client"
-	"github.com/docker/docker/pkg/stdcopy"
 	"github.com/docker/go-connections/nat"
+	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
+	dockerclient "github.com/moby/moby/client"
 )
 
 const (
@@ -49,7 +49,7 @@ variable to point to it.
 )
 
 type DockerService struct {
-	client        *client.Client
+	client        *dockerclient.Client
 	logger        *slog.Logger
 	ContainerId   string
 	ContainerName string
@@ -74,14 +74,14 @@ func NewDockerServiceFromContainerName(
 	}
 	tmpContainers, err := client.ContainerList(
 		context.Background(),
-		container.ListOptions{
+		dockerclient.ContainerListOptions{
 			All: true,
 		},
 	)
 	if err != nil {
 		return nil, err
 	}
-	for _, tmpContainer := range tmpContainers {
+	for _, tmpContainer := range tmpContainers.Items {
 		for _, tmpContainerName := range tmpContainer.Names {
 			tmpContainerName = strings.TrimPrefix(tmpContainerName, `/`)
 			if tmpContainerName == containerName {
@@ -101,26 +101,14 @@ func (d *DockerService) Running() (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if container.State == nil {
+		return false, errors.New("docker inspect returned no container state")
+	}
 	return container.State.Running, nil
 }
 
-// Start starts the container if it is not already running. The returned bool
-// reports whether this call actually issued a start request (true), as
-// opposed to finding the container already running and doing nothing (false)
-// - this lets callers distinguish a transition they caused from one that had
-// already happened, e.g. via a concurrent, unrelated operation.
-//
-// As with Stop(), this is a best-effort signal, not a guarantee: if another
-// actor starts the container in the narrow window between the Running() check
-// below and the ContainerStart() call, Docker's start endpoint is idempotent
-// and returns success either way. The Docker Engine API does distinguish the
-// two cases (204 "started by this request" vs. 304 "already started"), but
-// the underlying docker/docker/client SDK discards it - ContainerStart() only
-// returns an error, never the response status, and its shared error check
-// treats every status below 400 as success - so recovering the distinction
-// would require bypassing the SDK's exported API with a raw HTTP request.
-// Given that cost, this race is accepted rather than closed, exactly as on
-// the Stop() side.
+// Start reports whether it sent a start request. The SDK treats an
+// already-started response during a concurrent start as success.
 func (d *DockerService) Start() (bool, error) {
 	running, err := d.Running()
 	if err != nil {
@@ -134,32 +122,18 @@ func (d *DockerService) Start() (bool, error) {
 		return false, err
 	}
 	d.logger.Debug("starting container " + d.ContainerName)
-	if err := client.ContainerStart(
+	if _, err := client.ContainerStart(
 		context.Background(),
 		d.ContainerId,
-		container.StartOptions{},
+		dockerclient.ContainerStartOptions{},
 	); err != nil {
 		return false, err
 	}
 	return true, nil
 }
 
-// Stop stops the container if it is running. The returned bool reports
-// whether this call actually issued a stop request (true), as opposed to
-// finding the container already stopped and doing nothing (false) - this
-// lets callers distinguish a transition they caused from one that had
-// already happened, e.g. via a concurrent, unrelated operation.
-//
-// This is a best-effort signal, not a guarantee: if another actor stops the
-// container in the narrow window between the Running() check above and the
-// ContainerStop() call below, Docker's stop endpoint is idempotent and
-// returns success either way, and this method has no way to tell the two
-// cases apart. The underlying docker/docker/client SDK discards the
-// distinction the Docker Engine API itself makes here (204 "stopped by this
-// request" vs. 304 "already stopped") - ContainerStop() only returns an
-// error, never the response status - so recovering it would require
-// bypassing the SDK's exported API with a raw HTTP request. Given that
-// cost, this race is accepted rather than closed.
+// Stop reports whether it sent a stop request. A concurrent stop can
+// complete after the state check and before the request reaches Docker.
 func (d *DockerService) Stop() (bool, error) {
 	running, err := d.Running()
 	if err != nil {
@@ -174,16 +148,55 @@ func (d *DockerService) Stop() (bool, error) {
 	}
 	d.logger.Debug("stopping container " + d.ContainerName)
 	stopTimeout := 60
-	if err := client.ContainerStop(
+	if _, err := client.ContainerStop(
 		context.Background(),
 		d.ContainerId,
-		container.StopOptions{
+		dockerclient.ContainerStopOptions{
 			Timeout: &stopTimeout,
 		},
 	); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+func parseDockerPorts(specs []string) ([]nat.PortMapping, error) {
+	var bindings []nat.PortMapping
+	for _, spec := range specs {
+		mappings, err := nat.ParsePortSpec(spec)
+		if err != nil {
+			return nil, err
+		}
+		bindings = append(bindings, mappings...)
+	}
+	return bindings, nil
+}
+
+// Docker accepts ranges and multiple bindings for one container port.
+// Keep the existing CLI syntax and convert each binding to the SDK types.
+func dockerPorts(specs []string) (network.PortSet, network.PortMap, error) {
+	exposed := make(network.PortSet)
+	bindings := make(network.PortMap)
+	mappings, err := parseDockerPorts(specs)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, m := range mappings {
+		port, err := network.ParsePort(string(m.Port))
+		if err != nil {
+			return nil, nil, err
+		}
+		binding := network.PortBinding{HostPort: m.Binding.HostPort}
+		if m.Binding.HostIP != "" {
+			binding.HostIP, err = netip.ParseAddr(m.Binding.HostIP)
+			if err != nil {
+				return nil, nil, err
+			}
+		}
+		exposed[port] = struct{}{}
+		bindings[port] = append(bindings[port], binding)
+	}
+	return exposed, bindings, nil
 }
 
 func (d *DockerService) Create() error {
@@ -203,16 +216,9 @@ func (d *DockerService) Create() error {
 		)
 	}
 	sort.Strings(tmpEnv)
-	// Convert ports
-	_, tmpPorts, err := nat.ParsePortSpecs(d.Ports)
+	exposePorts, tmpPorts, err := dockerPorts(d.Ports)
 	if err != nil {
 		return err
-	}
-
-	// Create a new PortSet to expose all ports
-	exposePorts := make(nat.PortSet)
-	for port := range tmpPorts {
-		exposePorts[port] = struct{}{}
 	}
 
 	// Set the desired user ID and group ID
@@ -223,25 +229,25 @@ func (d *DockerService) Create() error {
 	d.logger.Debug("creating container " + d.ContainerName)
 	resp, err := client.ContainerCreate(
 		context.Background(),
-		&container.Config{
-			Hostname:     d.ContainerName,
-			Image:        d.Image,
-			Entrypoint:   d.Command,
-			Cmd:          d.Args,
-			Env:          tmpEnv[:],
-			User:         userAndGroup,
-			ExposedPorts: exposePorts,
-		},
-		&container.HostConfig{
-			RestartPolicy: container.RestartPolicy{
-				Name: container.RestartPolicyUnlessStopped,
+		dockerclient.ContainerCreateOptions{
+			Name: d.ContainerName,
+			Config: &container.Config{
+				Hostname:     d.ContainerName,
+				Image:        d.Image,
+				Entrypoint:   d.Command,
+				Cmd:          d.Args,
+				Env:          tmpEnv[:],
+				User:         userAndGroup,
+				ExposedPorts: exposePorts,
 			},
-			Binds:        d.Binds[:],
-			PortBindings: tmpPorts,
+			HostConfig: &container.HostConfig{
+				RestartPolicy: container.RestartPolicy{
+					Name: container.RestartPolicyUnlessStopped,
+				},
+				Binds:        d.Binds[:],
+				PortBindings: tmpPorts,
+			},
 		},
-		nil,
-		nil,
-		d.ContainerName,
 	)
 	if err != nil {
 		return err
@@ -266,10 +272,10 @@ func (d *DockerService) Remove() error {
 		return err
 	}
 	d.logger.Debug("removing container " + d.ContainerName)
-	if err := client.ContainerRemove(
+	if _, err := client.ContainerRemove(
 		context.Background(),
 		d.ContainerId,
-		container.RemoveOptions{},
+		dockerclient.ContainerRemoveOptions{},
 	); err != nil {
 		return err
 	}
@@ -289,7 +295,7 @@ func (d *DockerService) Logs(
 	logsOut, err := client.ContainerLogs(
 		context.Background(),
 		d.ContainerName,
-		container.LogsOptions{
+		dockerclient.ContainerLogsOptions{
 			Follow:     follow,
 			Tail:       tail,
 			ShowStdout: true,
@@ -316,47 +322,26 @@ func (d *DockerService) pullImage() error {
 	out, err := client.ImagePull(
 		context.Background(),
 		d.Image,
-		image.PullOptions{},
+		dockerclient.ImagePullOptions{},
 	)
 	if err != nil {
 		return err
 	}
-	defer out.Close()
-	// Log pull progress
-	scanner := bufio.NewScanner(out)
-	for scanner.Scan() {
-		var tmpStatus struct {
-			Status         string         `json:"status"`
-			ProgressDetail map[string]any `json:"progressDetail"`
-			Id             string         `json:"id"`
+	for msg, err := range out.JSONMessages(context.Background()) {
+		if err != nil {
+			return err
 		}
-		line := scanner.Text()
-		if err := json.Unmarshal([]byte(line), &tmpStatus); err != nil {
-			d.logger.Warn(
-				fmt.Sprintf(
-					"failed to unmarshal docker image pull status update: %s",
-					err,
-				),
-			)
+		if msg.Error != nil {
+			return msg.Error
 		}
-		// Skip progress update lines
-		if len(tmpStatus.ProgressDetail) > 0 {
+		if msg.Progress != nil && (msg.Progress.Current != 0 || msg.Progress.Total != 0) {
 			continue
 		}
-		if tmpStatus.Id == "" {
-			d.logger.Info(tmpStatus.Status)
+		if msg.ID == "" {
+			d.logger.Info(msg.Status)
 		} else {
-			d.logger.Info(
-				fmt.Sprintf(
-					"%s: %s",
-					tmpStatus.Id,
-					tmpStatus.Status,
-				),
-			)
+			d.logger.Info(msg.ID + ": " + msg.Status)
 		}
-	}
-	if err := scanner.Err(); err != nil {
-		return err
 	}
 	return nil
 }
@@ -369,11 +354,12 @@ func (d *DockerService) inspect() (container.InspectResponse, error) {
 	containerResponse, err := client.ContainerInspect(
 		context.Background(),
 		d.ContainerId,
+		dockerclient.ContainerInspectOptions{},
 	)
 	if err != nil {
 		return container.InspectResponse{}, err
 	}
-	return containerResponse, nil
+	return containerResponse.Container, nil
 }
 
 func (d *DockerService) refresh() error {
@@ -381,14 +367,15 @@ func (d *DockerService) refresh() error {
 	if err != nil {
 		return err
 	}
+	if container.Config == nil {
+		return errors.New("docker inspect returned no container config")
+	}
 	d.ContainerName = strings.TrimPrefix(container.Name, `/`)
 	d.Image = container.Config.Image
 	d.Env = make(map[string]string)
 	for _, tmpEnv := range container.Config.Env {
-		envVarParts := strings.SplitN(tmpEnv, `=`, 2)
-		if envVarParts != nil {
-			envVarName, envVarValue := envVarParts[0], envVarParts[1]
-			d.Env[envVarName] = envVarValue
+		if key, value, ok := strings.Cut(tmpEnv, "="); ok {
+			d.Env[key] = value
 		}
 	}
 	d.Command = container.Config.Entrypoint[:]
@@ -411,24 +398,72 @@ func (d *DockerService) refresh() error {
 		tmpBinds = append(tmpBinds, tmpBind)
 	}
 	d.Binds = tmpBinds[:]
-	tmpPorts := []string{}
-	for port, portBindings := range container.NetworkSettings.Ports {
-		// Skip exposed container ports without a mapping
-		if len(portBindings) == 0 {
-			continue
+	d.Ports = nil
+	if container.NetworkSettings != nil {
+		for port, bindings := range container.NetworkSettings.Ports {
+			for _, binding := range bindings {
+				// Routed bindings have no host port. Treating them as
+				// shorthand specs would invent a mapping to the container port.
+				if binding.HostPort == "" {
+					continue
+				}
+				ip := ""
+				if binding.HostIP.IsValid() {
+					ip = binding.HostIP.String()
+					if binding.HostIP.Is6() {
+						ip = "[" + ip + "]"
+					}
+				}
+				d.Ports = append(d.Ports, formatPortSpec(
+					ip, binding.HostPort, port.Port(), string(port.Proto()),
+				))
+			}
 		}
-		tmpPort := fmt.Sprintf(
-			"0.0.0.0:%s:%s",
-			portBindings[0].HostPort,
-			port.Port(),
-		)
-		tmpPorts = append(tmpPorts, tmpPort)
+		sort.Strings(d.Ports)
 	}
-	d.Ports = tmpPorts[:]
 	return nil
 }
 
-func (d *DockerService) getClient() (*client.Client, error) {
+// The template registry has one host port per numeric container port.
+// Use the first binding in the sorted inspection results for dual-stack ports.
+func (d *DockerService) mappedPorts() (ServicePortMap, error) {
+	mappings, err := parseDockerPorts(d.Ports)
+	if err != nil {
+		return nil, err
+	}
+	ports := make(ServicePortMap)
+	for _, m := range mappings {
+		port := m.Port.Port()
+		if _, exists := ports[port]; !exists {
+			ports[port] = mappedHostPort(m)
+		}
+	}
+	return ports, nil
+}
+
+func mappedHostPort(m nat.PortMapping) string {
+	if m.Binding.HostPort == "" {
+		return m.Port.Port()
+	}
+	return m.Binding.HostPort
+}
+
+// Status retains each protocol and distinct host port. Dual-stack bindings
+// with the same displayed endpoints need only one line.
+func (d *DockerService) portSummary() (string, error) {
+	mappings, err := parseDockerPorts(d.Ports)
+	if err != nil {
+		return "", err
+	}
+	lines := make([]string, 0, len(mappings))
+	for _, m := range mappings {
+		lines = append(lines, fmt.Sprintf("%-5s (host) => %-5s (container)\n", mappedHostPort(m), m.Port))
+	}
+	sort.Strings(lines)
+	return strings.Join(slices.Compact(lines), ""), nil
+}
+
+func (d *DockerService) getClient() (*dockerclient.Client, error) {
 	if d.client == nil {
 		tmpClient, err := NewDockerClient()
 		if err != nil {
@@ -439,11 +474,8 @@ func (d *DockerService) getClient() (*client.Client, error) {
 	return d.client, nil
 }
 
-func NewDockerClient() (*client.Client, error) {
-	clientOpts := []client.Opt{
-		client.FromEnv,
-		client.WithAPIVersionNegotiation(),
-	}
+func NewDockerClient() (*dockerclient.Client, error) {
+	clientOpts := []dockerclient.Opt{dockerclient.FromEnv}
 	// Determine Docker socket path if env override isn't set
 	if _, ok := os.LookupEnv("DOCKER_HOST"); !ok {
 		// Determine fallback path for socket on Docker Desktop for Mac
@@ -457,29 +489,14 @@ func NewDockerClient() (*client.Client, error) {
 			"run",
 			"docker.sock",
 		)
-		if _, err := os.Stat(client.DefaultDockerHost); err == nil {
-			// Explicitly set the host to the default Docker socket path
-			clientOpts = append(
-				clientOpts,
-				client.WithHost(
-					`unix://`+client.DefaultDockerHost,
-				),
-			)
-		} else if _, err := os.Stat(fallbackSocketPath); err == nil {
-			// Set the host to the fallback socket path
-			clientOpts = append(
-				clientOpts,
-				client.WithHost(
-					`unix://`+fallbackSocketPath,
-				),
-			)
+		defaultPath := strings.TrimPrefix(dockerclient.DefaultDockerHost, "unix://")
+		if _, err := os.Stat(defaultPath); os.IsNotExist(err) {
+			if _, err := os.Stat(fallbackSocketPath); err == nil {
+				clientOpts = append(clientOpts, dockerclient.WithHost("unix://"+fallbackSocketPath))
+			}
 		}
 	}
-	tmpClient, err := client.NewClientWithOpts(clientOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return tmpClient, nil
+	return dockerclient.New(clientOpts...)
 }
 
 func CheckDockerConnectivity() error {
@@ -488,7 +505,7 @@ func CheckDockerConnectivity() error {
 		return errors.New(dockerInstallError) //nolint:staticcheck
 	}
 	defer client.Close()
-	if _, err := client.Ping(context.Background()); err != nil {
+	if _, err := client.Ping(context.Background(), dockerclient.PingOptions{}); err != nil {
 		return errors.New(dockerInstallError) //nolint:staticcheck
 	}
 	return nil
@@ -499,10 +516,11 @@ func RemoveDockerImage(imageName string) error {
 	if err != nil {
 		return err
 	}
+	defer client.Close()
 	_, err = client.ImageRemove(
 		context.Background(),
 		imageName,
-		image.RemoveOptions{},
+		dockerclient.ImageRemoveOptions{},
 	)
 	if err != nil {
 		return err

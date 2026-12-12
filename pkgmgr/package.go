@@ -409,22 +409,9 @@ func (p Package) currentPorts(
 	pkgName := fmt.Sprintf("%s-%s-%s", p.Name, p.Version, context)
 	for _, svc := range tmpServices {
 		shortContainerName := strings.TrimPrefix(svc.ContainerName, pkgName+`-`)
-		tmpPortsContainer := make(ServicePortMap)
-		for _, port := range svc.Ports {
-			var containerPort, hostPort string
-			portParts := strings.Split(port, ":")
-			switch len(portParts) {
-			case 1:
-				containerPort = portParts[0]
-				hostPort = portParts[0]
-			case 2:
-				containerPort = portParts[1]
-				hostPort = portParts[0]
-			case 3:
-				containerPort = portParts[2]
-				hostPort = portParts[1]
-			}
-			tmpPortsContainer[containerPort] = hostPort
+		tmpPortsContainer, err := svc.mappedPorts()
+		if err != nil {
+			return nil, err
 		}
 		retPorts[shortContainerName] = tmpPortsContainer
 	}
