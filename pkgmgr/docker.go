@@ -402,6 +402,11 @@ func (d *DockerService) refresh() error {
 	if container.NetworkSettings != nil {
 		for port, bindings := range container.NetworkSettings.Ports {
 			for _, binding := range bindings {
+				// Routed bindings have no host port. Treating them as
+				// shorthand specs would invent a mapping to the container port.
+				if binding.HostPort == "" {
+					continue
+				}
 				ip := ""
 				if binding.HostIP.IsValid() {
 					ip = binding.HostIP.String()

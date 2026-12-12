@@ -147,6 +147,39 @@ func TestDockerInspectAndLogs(t *testing.T) {
 	}
 }
 
+func TestDockerInspectRoutedBindings(t *testing.T) {
+	service := dockerTestService(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1.48/containers/id/json" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintln(w, `{"Config":{},"NetworkSettings":{"Ports":{
+  "80/tcp":[{"HostIp":"0.0.0.0","HostPort":"8080"},{"HostIp":"::","HostPort":""}],
+  "443/tcp":[{"HostIp":"::","HostPort":""}]
+}}}`)
+	})
+	service.ContainerId = "id"
+	if err := service.refresh(); err != nil {
+		t.Fatal(err)
+	}
+	ports, err := service.mappedPorts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(ports, ServicePortMap{"80": "8080"}) {
+		t.Errorf("mapped ports = %v, want only 80 mapped to 8080", ports)
+	}
+	summary, err := service.portSummary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary != "8080  (host) => 80/tcp (container)\n" {
+		t.Errorf("unexpected port summary %q", summary)
+	}
+}
+
 func TestDockerLookupAndStop(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
