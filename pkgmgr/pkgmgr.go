@@ -640,27 +640,11 @@ func (p *PackageManager) Info(pkgs ...string) error {
 					svc.ContainerName,
 				)
 			}
-			for _, port := range svc.Ports {
-				var containerPort, hostPort string
-				portParts := strings.Split(port, ":")
-				switch len(portParts) {
-				case 1:
-					containerPort = portParts[0]
-					hostPort = portParts[0]
-				case 2:
-					containerPort = portParts[1]
-					hostPort = portParts[0]
-				case 3:
-					containerPort = portParts[2]
-					hostPort = portParts[1]
-				}
-				fmt.Fprintf(
-					&portSb,
-					"%-5s (host) => %-5s (container)\n",
-					hostPort,
-					containerPort,
-				)
+			summary, err := svc.portSummary()
+			if err != nil {
+				return err
 			}
+			portSb.WriteString(summary)
 		}
 		if statusSb.String() != "" {
 			sb.WriteString("\n\nServices:\n\n" + strings.TrimSuffix(

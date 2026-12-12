@@ -72,6 +72,13 @@ Enable for all future sessions:
 cardano-up completion bash > /etc/bash_completion.d/cardano-up
 ```
 
+### Docker compatibility
+
+Docker-based packages require a daemon that supports Docker Engine API 1.40
+or later. The client negotiates an API version with the daemon.
+Go callers of `pkgmgr.NewDockerClient` now receive a
+`*github.com/moby/moby/client.Client` from the Moby SDK.
+
 ### Disabling Docker support
 
 By default, `cardano-up` checks whether a Docker daemon is reachable and, if
