@@ -78,8 +78,8 @@ github.com/bits-and-blooms/bitset v1.25.0 h1:0Ro0qF4abCkM6SqWPVj29sFhAbMPAZpaDD7
 github.com/bits-and-blooms/bitset v1.25.0/go.mod h1:7hO7Gc7Pp1vODcmWvKMRA9BNmbv6a/7QIWpPxHddWR8=
 github.com/blang/semver v3.5.1+incompatible h1:cQNTCjp13qL8KC3Nbxr/y2Bqb63oX6wdnnjpJbkM4JQ=
 github.com/blang/semver v3.5.1+incompatible/go.mod h1:kRBLl5iJ+tD4TcOOxsy/0fnwebNt5EWlYSAyrTnjyyk=
-github.com/blinklabs-io/gouroboros v0.225.3 h1:GEE7rxDIkDSRtGB4g+e/90fI3+SNDs+rjgOgYaXuUDE=
-github.com/blinklabs-io/gouroboros v0.225.3/go.mod h1:QQLbm6iG/l9XRnNDa50IPW3depywdDzLn3k8wJVYpJk=
+github.com/blinklabs-io/gouroboros v0.225.4 h1:MzBfsKPX2h+NYaGO96gh+l6/+D3zqxVzLQOmsvqbxME=
+github.com/blinklabs-io/gouroboros v0.225.4/go.mod h1:QQLbm6iG/l9XRnNDa50IPW3depywdDzLn3k8wJVYpJk=
 github.com/blinklabs-io/ouroboros-mock v0.22.1 h1:YUMF1SnFcd0qC0TBX7pB0lsyizNgQtGqUWXFG7JhkzI=
 github.com/blinklabs-io/ouroboros-mock v0.22.1/go.mod h1:wIZO4zBZejn2er5smfv3Ttx7Dhmj2Ioy7KDSjErV65I=
 github.com/blinklabs-io/plutigo v0.13.1 h1:tqgppo++dXubhDVaa7wsjS5NxEBLzQWDnUTJoAEqSFE=
