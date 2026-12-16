@@ -30,5 +30,11 @@ cardano-up validate packages/
 ```
 
 `add-version.sh` requires GNU `sort -V` and GNU `sed -i` (both present in
-the CI runner by default); on macOS, install GNU coreutils/sed (e.g. `brew
-install coreutils gnu-sed`) and run it with `gsort`/`gsed` on `PATH` first.
+the CI runner by default). On macOS, install GNU coreutils/sed (`brew
+install coreutils gnu-sed`) and put the unprefixed commands ahead of the
+BSD ones on `PATH` before running it, since the script calls plain `sort`
+and `sed`, not `gsort`/`gsed`:
+
+```bash
+export PATH="$(brew --prefix coreutils)/libexec/gnubin:$(brew --prefix gnu-sed)/libexec/gnubin:$PATH"
+```
