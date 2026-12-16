@@ -20,7 +20,10 @@ if [[ ! -d "$PACKAGE_DIR" ]]; then
   exit 1
 fi
 
-# Find the latest version file by sorting versions
+# Find the latest version file by sorting versions. This assumes every
+# existing file is a stable X.Y.Z version: plain `sort -V` ranks a prerelease
+# suffix (e.g. 1.0.0-rc1) after the stable release it precedes, so it isn't
+# safe to use if a prerelease file is ever added alongside stable ones.
 LATEST_FILE=$(find "$PACKAGE_DIR" -maxdepth 1 -name "${PACKAGE_NAME}-*.yaml" -type f | sort -V | tail -1)
 
 if [[ -z "$LATEST_FILE" ]]; then

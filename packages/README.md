@@ -1,8 +1,10 @@
 # Packages
 
-This directory hosts the `cardano-up` package itself, so that a new release
-is immediately installable without waiting on a sync to a separate package
-repository.
+This directory hosts the `cardano-up` package itself, so a new release's
+manifest is committed here right after publishing, instead of waiting on a
+sync to a separate package repository. Existing installations may still
+serve a cached copy of the registry for up to 24 hours; run
+`cardano-up update` to refresh it immediately.
 
 Every other package lives in
 
@@ -26,3 +28,7 @@ files, use the existing `cardano-up` tooling:
 cardano-up validate packages/
 ./scripts/add-version.sh cardano-up 0.20.0
 ```
+
+`add-version.sh` requires GNU `sort -V` and GNU `sed -i` (both present in
+the CI runner by default); on macOS, install GNU coreutils/sed (e.g. `brew
+install coreutils gnu-sed`) and run it with `gsort`/`gsed` on `PATH` first.

@@ -289,15 +289,25 @@ func registryPackagesUrl(
 			}
 		}
 	}
-	// Process cache dir. GitHub archive ZIPs nest the whole repository under
-	// a single top-level "{repo}-{branch}" directory, so descend into it
-	// before applying subDir.
-	registryRoot, err := singleSubDir(cachePath)
-	if err != nil {
-		return nil, err
-	}
+	// Process cache dir. With no subdirectory requested, scan the cache root
+	// directly; WalkDir recurses through any wrapper directory regardless,
+	// so this matches prior behavior exactly.
+	registryRoot := cachePath
 	if subDir != "" {
-		registryRoot = filepath.Join(registryRoot, subDir)
+		// A GitHub archive ZIP nests the whole repository under a single
+		// top-level "{repo}-{branch}" directory, so subDir usually lives a
+		// level deeper than the cache root. Prefer subDir directly under
+		// the cache root first, for a custom archive with no such wrapper.
+		candidate := filepath.Join(cachePath, subDir)
+		if info, statErr := os.Stat(candidate); statErr == nil && info.IsDir() {
+			registryRoot = candidate
+		} else {
+			wrapperDir, wrapperErr := singleSubDir(cachePath)
+			if wrapperErr != nil {
+				return nil, wrapperErr
+			}
+			registryRoot = filepath.Join(wrapperDir, subDir)
+		}
 	}
 	cfg.RegistryDir = registryRoot
 	return registryPackagesDir(cfg, validate)

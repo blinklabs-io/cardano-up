@@ -39,8 +39,14 @@ type Config struct {
 	Logger              *slog.Logger
 	Template            *Template
 	RequiredPackageTags []string
-	RegistryUrl         string
-	RegistryDir         string
+	// RegistryUrl and RegistryDir are a single-repository fallback, used
+	// only when Repositories is empty (e.g. NewDefaultConfig's result,
+	// which always populates Repositories, never falls through to these).
+	// To point a Config built from NewDefaultConfig at just one directory
+	// or URL instead of the built-in repository list, set Repositories to
+	// nil in addition to RegistryDir/RegistryUrl.
+	RegistryUrl string
+	RegistryDir string
 	// Repositories are ordered from highest to lowest priority. A package
 	// name found in an earlier repository hides packages with the same name
 	// in later repositories, which allows a repository to overlay the
