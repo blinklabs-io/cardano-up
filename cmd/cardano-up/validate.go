@@ -54,7 +54,10 @@ func validateCommand() *cobra.Command {
 				)
 				os.Exit(1)
 			}
-			// Point at provided registry dir
+			// Point at provided registry dir, overriding the default
+			// repository list so only the given path is checked
+			cfg.Repositories = nil
+			cfg.RegistryUrl = ""
 			cfg.RegistryDir = absPackagesDir
 			pm, err := pkgmgr.NewPackageManager(cfg)
 			if err != nil {

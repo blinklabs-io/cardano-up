@@ -39,8 +39,14 @@ type Config struct {
 	Logger              *slog.Logger
 	Template            *Template
 	RequiredPackageTags []string
-	RegistryUrl         string
-	RegistryDir         string
+	// RegistryUrl and RegistryDir are a single-repository fallback, used
+	// only when Repositories is empty (e.g. NewDefaultConfig's result,
+	// which always populates Repositories, never falls through to these).
+	// To point a Config built from NewDefaultConfig at just one directory
+	// or URL instead of the built-in repository list, set Repositories to
+	// nil in addition to RegistryDir/RegistryUrl.
+	RegistryUrl string
+	RegistryDir string
 	// Repositories are ordered from highest to lowest priority. A package
 	// name found in an earlier repository hides packages with the same name
 	// in later repositories, which allows a repository to overlay the
@@ -53,6 +59,11 @@ type Config struct {
 type Repository struct {
 	URL string
 	Dir string
+	// SubDir restricts the repository scan to a subdirectory, relative to
+	// Dir or the root of the fetched URL archive. Leave empty to scan the
+	// whole repository. Required for a repository that keeps non-package
+	// YAML files (e.g. lint config) alongside its packages/ directory.
+	SubDir string
 }
 
 func NewDefaultConfig() (Config, error) {
@@ -104,7 +115,18 @@ func NewDefaultConfig() (Config, error) {
 		),
 		Logger:              slog.Default(),
 		RequiredPackageTags: requiredPackageTags,
-		RegistryUrl:         "https://github.com/blinklabs-io/cardano-up-packages/archive/refs/heads/main.zip",
+		// cardano-up hosts its own package first, so new releases take effect
+		// without waiting on a sync to cardano-up-packages, which remains the
+		// registry for every other package.
+		Repositories: []Repository{
+			{
+				URL:    "https://github.com/blinklabs-io/cardano-up/archive/refs/heads/main.zip",
+				SubDir: "packages",
+			},
+			{
+				URL: "https://github.com/blinklabs-io/cardano-up-packages/archive/refs/heads/main.zip",
+			},
+		},
 	}
 	return ret, nil
 }

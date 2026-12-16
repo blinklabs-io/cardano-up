@@ -187,10 +187,12 @@ func createPackageManager() *pkgmgr.PackageManager {
 
 func applyRegistryEnv(cfg pkgmgr.Config) pkgmgr.Config {
 	var dirs, urls []pkgmgr.Repository
+	pluralConfigured := false
 	if value, ok := os.LookupEnv("REGISTRY_DIRS"); ok {
 		for _, dir := range strings.Split(value, string(os.PathListSeparator)) {
 			if dir = strings.TrimSpace(dir); dir != "" {
 				dirs = append(dirs, pkgmgr.Repository{Dir: dir})
+				pluralConfigured = true
 			}
 		}
 	}
@@ -198,27 +200,52 @@ func applyRegistryEnv(cfg pkgmgr.Config) pkgmgr.Config {
 		for _, url := range strings.Split(value, ",") {
 			if url = strings.TrimSpace(url); url != "" {
 				urls = append(urls, pkgmgr.Repository{URL: url})
+				pluralConfigured = true
 			}
 		}
 	}
+	singularDir, hasSingularDir := os.LookupEnv("REGISTRY_DIR")
+	if hasSingularDir {
+		cfg.RegistryDir = singularDir
+	}
+	singularUrl, hasSingularUrl := os.LookupEnv("REGISTRY_URL")
+	if hasSingularUrl {
+		cfg.RegistryUrl = singularUrl
+	}
 
-	// Directories must precede URLs so local overlays retain their previous
-	// priority. Singular values are appended when a repository list exists;
-	// otherwise registryPackages uses the legacy fields as its fallback.
-	repositories := append(cfg.Repositories, dirs...)
-	if dir, ok := os.LookupEnv("REGISTRY_DIR"); ok {
-		cfg.RegistryDir = dir
-		if dir != "" && (len(repositories) > 0 || len(urls) > 0) {
-			repositories = append(repositories, pkgmgr.Repository{Dir: dir})
+	if !pluralConfigured {
+		// With no multi-repo overlay requested, a singular var fully
+		// replaces the default repository list instead of layering on top
+		// of it, matching the "use this instead" behavior documented for
+		// local package testing.
+		switch {
+		case hasSingularDir && singularDir != "":
+			cfg.Repositories = []pkgmgr.Repository{{Dir: singularDir}}
+		case hasSingularUrl && singularUrl != "":
+			cfg.Repositories = []pkgmgr.Repository{{URL: singularUrl}}
 		}
+		return cfg
 	}
+
+	// Directories precede URLs, and singular values are retained as a
+	// fallback appended after the plural entries in their family. Both
+	// families precede the default repository list, so env-configured
+	// overlays take priority over the built-in defaults instead of being
+	// shadowed by them.
+	if hasSingularDir && singularDir != "" {
+		dirs = append(dirs, pkgmgr.Repository{Dir: singularDir})
+	}
+	if hasSingularUrl && singularUrl != "" {
+		urls = append(urls, pkgmgr.Repository{URL: singularUrl})
+	}
+	repositories := make(
+		[]pkgmgr.Repository,
+		0,
+		len(dirs)+len(urls)+len(cfg.Repositories),
+	)
+	repositories = append(repositories, dirs...)
 	repositories = append(repositories, urls...)
-	if url, ok := os.LookupEnv("REGISTRY_URL"); ok {
-		cfg.RegistryUrl = url
-		if url != "" && len(repositories) > 0 {
-			repositories = append(repositories, pkgmgr.Repository{URL: url})
-		}
-	}
+	repositories = append(repositories, cfg.Repositories...)
 	cfg.Repositories = repositories
 	return cfg
 }

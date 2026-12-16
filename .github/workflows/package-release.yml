@@ -1,0 +1,69 @@
+# Not managed by org-governance-bot: cardano-up's own package lives in this
+# repo (packages/cardano-up/), so the post-release version bump that used to
+# land in cardano-up-packages runs here instead.
+name: "package-release"
+
+on:
+  # A release created by a workflow step using the default GITHUB_TOKEN does
+  # not fire "release" events, so this follows "ci" completing instead, the
+  # same pattern release-fanout.yml already uses for post-release automation.
+  workflow_run:
+    workflows:
+      - ci
+    types:
+      - completed
+
+permissions:
+  contents: write
+
+jobs:
+  update-package:
+    if: >-
+      ${{ github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.event == 'push' &&
+          startsWith(github.event.workflow_run.head_branch, 'v') }}
+    runs-on: ubuntu-26.04
+    env:
+      RELEASE_TAG: ${{ github.event.workflow_run.head_branch }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          token: ${{ secrets.ORG_PROJECT_PAT }}
+
+      - name: Add package version
+        run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Unexpected release tag format: $RELEASE_TAG" >&2
+            exit 1
+          fi
+          version="${RELEASE_TAG#v}"
+          if [[ -f "packages/cardano-up/cardano-up-${version}.yaml" ]]; then
+            echo "packages/cardano-up/cardano-up-${version}.yaml already exists, nothing to do"
+            exit 0
+          fi
+          ./scripts/add-version.sh cardano-up "$version"
+          echo "PACKAGE_VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Commit and push
+        if: ${{ env.PACKAGE_VERSION != '' }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "packages/cardano-up/cardano-up-${PACKAGE_VERSION}.yaml"
+          git commit -s -m "chore(cardano-up): update to v${PACKAGE_VERSION}"
+          # main may have advanced since checkout (e.g. a concurrent release);
+          # rebase and retry a few times instead of failing the whole run.
+          for attempt in 1 2 3 4 5; do
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            echo "push rejected, rebasing onto latest main (attempt ${attempt})" >&2
+            git fetch origin main
+            git rebase origin/main
+          done
+          echo "failed to push after retries" >&2
+          exit 1
