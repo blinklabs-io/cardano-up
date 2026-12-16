@@ -238,7 +238,11 @@ func applyRegistryEnv(cfg pkgmgr.Config) pkgmgr.Config {
 	if hasSingularUrl && singularUrl != "" {
 		urls = append(urls, pkgmgr.Repository{URL: singularUrl})
 	}
-	var repositories []pkgmgr.Repository
+	repositories := make(
+		[]pkgmgr.Repository,
+		0,
+		len(dirs)+len(urls)+len(cfg.Repositories),
+	)
 	repositories = append(repositories, dirs...)
 	repositories = append(repositories, urls...)
 	repositories = append(repositories, cfg.Repositories...)
