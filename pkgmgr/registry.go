@@ -73,9 +73,19 @@ func registryPackages(cfg Config, validate bool) ([]Package, error) {
 		var err error
 		switch {
 		case repository.Dir != "":
+			if repository.SubDir != "" {
+				repoCfg.RegistryDir = filepath.Join(
+					repository.Dir,
+					repository.SubDir,
+				)
+			}
 			repoPackages, err = registryPackagesDir(repoCfg, validate)
 		case repository.URL != "":
-			repoPackages, err = registryPackagesUrl(repoCfg, validate)
+			repoPackages, err = registryPackagesUrl(
+				repoCfg,
+				repository.SubDir,
+				validate,
+			)
 		default:
 			return nil, fmt.Errorf("repository %d has neither URL nor directory", index)
 		}
@@ -177,7 +187,11 @@ func registryPackagesFs(
 	return ret, retErr
 }
 
-func registryPackagesUrl(cfg Config, validate bool) ([]Package, error) {
+func registryPackagesUrl(
+	cfg Config,
+	subDir string,
+	validate bool,
+) ([]Package, error) {
 	cachePath := filepath.Join(
 		cfg.CacheDir,
 		"registry",
@@ -275,7 +289,29 @@ func registryPackagesUrl(cfg Config, validate bool) ([]Package, error) {
 			}
 		}
 	}
-	// Process cache dir
-	cfg.RegistryDir = cachePath
+	// Process cache dir. GitHub archive ZIPs nest the whole repository under
+	// a single top-level "{repo}-{branch}" directory, so descend into it
+	// before applying subDir.
+	registryRoot, err := singleSubDir(cachePath)
+	if err != nil {
+		return nil, err
+	}
+	if subDir != "" {
+		registryRoot = filepath.Join(registryRoot, subDir)
+	}
+	cfg.RegistryDir = registryRoot
 	return registryPackagesDir(cfg, validate)
+}
+
+// singleSubDir returns the lone subdirectory of root, or root itself when it
+// doesn't contain exactly one directory entry.
+func singleSubDir(root string) (string, error) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return "", err
+	}
+	if len(entries) == 1 && entries[0].IsDir() {
+		return filepath.Join(root, entries[0].Name()), nil
+	}
+	return root, nil
 }

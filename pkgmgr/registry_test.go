@@ -15,7 +15,11 @@
 package pkgmgr
 
 import (
+	"archive/zip"
+	"bytes"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -117,5 +121,52 @@ func TestRegistryPackagesRepositoryPriority(t *testing.T) {
 	}
 	if packages[2].Name != "base" {
 		t.Fatalf("lower-priority package was not retained: %#v", packages[2])
+	}
+}
+
+func TestRegistryPackagesUrlSubDir(t *testing.T) {
+	// Mimic a GitHub codeload archive: everything nested under a single
+	// "<repo>-<branch>" directory, with a non-package YAML file (e.g. lint
+	// config) sitting outside the packages subdirectory.
+	var zipBuf bytes.Buffer
+	zipWriter := zip.NewWriter(&zipBuf)
+	files := map[string]string{
+		"repo-main/.golangci.yml":               "version: 2\n",
+		"repo-main/packages/pkg/pkg-1.0.0.yaml": "name: pkg\nversion: 1.0.0\n",
+	}
+	for name, contents := range files {
+		w, err := zipWriter.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(contents)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zipWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	server := httptest.NewServer(
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write(zipBuf.Bytes())
+		}),
+	)
+	defer server.Close()
+
+	cfg := Config{
+		CacheDir:    t.TempDir(),
+		Logger:      slog.Default(),
+		RegistryUrl: server.URL,
+	}
+	packages, err := registryPackagesUrl(cfg, "packages", false)
+	if err != nil {
+		t.Fatalf("unexpected error: %s", err)
+	}
+	if len(packages) != 1 {
+		t.Fatalf("got %d packages, expected 1: %#v", len(packages), packages)
+	}
+	if packages[0].Name != "pkg" {
+		t.Fatalf("got unexpected package: %#v", packages[0])
 	}
 }

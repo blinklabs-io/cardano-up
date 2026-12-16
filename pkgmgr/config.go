@@ -53,6 +53,11 @@ type Config struct {
 type Repository struct {
 	URL string
 	Dir string
+	// SubDir restricts the repository scan to a subdirectory, relative to
+	// Dir or the root of the fetched URL archive. Leave empty to scan the
+	// whole repository. Required for a repository that keeps non-package
+	// YAML files (e.g. lint config) alongside its packages/ directory.
+	SubDir string
 }
 
 func NewDefaultConfig() (Config, error) {
@@ -104,7 +109,18 @@ func NewDefaultConfig() (Config, error) {
 		),
 		Logger:              slog.Default(),
 		RequiredPackageTags: requiredPackageTags,
-		RegistryUrl:         "https://github.com/blinklabs-io/cardano-up-packages/archive/refs/heads/main.zip",
+		// cardano-up hosts its own package first, so new releases take effect
+		// without waiting on a sync to cardano-up-packages, which remains the
+		// registry for every other package.
+		Repositories: []Repository{
+			{
+				URL:    "https://github.com/blinklabs-io/cardano-up/archive/refs/heads/main.zip",
+				SubDir: "packages",
+			},
+			{
+				URL: "https://github.com/blinklabs-io/cardano-up-packages/archive/refs/heads/main.zip",
+			},
+		},
 	}
 	return ret, nil
 }
